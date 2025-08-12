@@ -33,6 +33,7 @@ cache_timestamp = None
 
 import requests
 
+
 def check_for_updates(api_url, current_version, api_key):
     try:
         url = f"{api_url}/api/version?apiKey={api_key}"
@@ -44,12 +45,14 @@ def check_for_updates(api_url, current_version, api_key):
         version_data = r.json()
         latest_version = version_data.get("srv", "")
         if latest_version and latest_version != current_version:
-            log(f"[UPDATE] New version available: {latest_version}", level="LOG")
+            log(f"[UPDATE] New version available: {latest_version}",
+                level="LOG")
             return True
     except Exception as e:
         log(f"[-] Error checking for update: {e}", level="DEBUG")
 
     return False
+
 
 def read_cfg_file():
     try:
@@ -57,6 +60,7 @@ def read_cfg_file():
             return f.read()
     except Exception as e:
         return f"<!-- Error reading file: {e} -->"
+
 
 def send_cfg(client, apiServer, key):
     global cache_timestamp
@@ -66,20 +70,19 @@ def send_cfg(client, apiServer, key):
     mod_time = os.path.getmtime(cfg_path)
     if mod_time != cache_timestamp:
         data = read_cfg_file()
-        payload = {
-            "timestamp": int(time.time()),
-            "data": data
-        }
+        payload = {"timestamp": int(time.time()), "data": data}
         client.publish(mqtt_topic, json.dumps(payload))
         cache_timestamp = mod_time
+
 
 def update_check_loop(apiServer, key):
     while True:
         if check_for_updates(apiServer, APP_VERSION, key):
-                log("[UPDATE] Downloading new version...", level="LOG")
-                download_and_launch_updater(apiServer, key)
-                sys.exit(0)
+            log("[UPDATE] Downloading new version...", level="LOG")
+            download_and_launch_updater(apiServer, key)
+            sys.exit(0)
         time.sleep(300)
+
 
 def monitor_cfg_file(client, apiServer, key):
     while True:
@@ -87,22 +90,22 @@ def monitor_cfg_file(client, apiServer, key):
         send_cfg(client, apiServer, key)
         time.sleep(8)
 
+
 def keepalive_cfg(client):
     while True:
         if os.path.exists(cfg_path):
             data = read_cfg_file()
-            payload = {
-                "timestamp": int(time.time()),
-                "data": data
-            }
+            payload = {"timestamp": int(time.time()), "data": data}
             client.publish(mqtt_topic, json.dumps(payload))
         time.sleep(300)
+
 
 def load_cache():
     global cached_filenames
     if os.path.exists(CACHE_FILE):
         with open(CACHE_FILE, "r", encoding="utf-8") as f:
             cached_filenames = set(line.strip() for line in f if line.strip())
+
 
 def add_to_cache(filename):
     if filename not in cached_filenames:
@@ -114,14 +117,16 @@ def add_to_cache(filename):
         except Exception as e:
             log(f"[-] Failed to write to cache file: {e}", level="DEBUG")
 
+
 def is_in_cache(filename, cache_path="cache"):
     if not os.path.exists(cache_path):
-        return False 
+        return False
 
     with open(cache_path, "r") as f:
         cached_files = {line.strip() for line in f if line.strip()}
-    
+
     return filename in cached_files
+
 
 LOG_LEVELS = {
     "DEBUG": 0,
@@ -130,12 +135,14 @@ LOG_LEVELS = {
 
 current_log_level = LOG_LEVELS["DEBUG"]
 
+
 def log(msg, level="DEBUG"):
     level = level.upper()
     if level not in LOG_LEVELS:
         level = "DEBUG"
     if LOG_LEVELS[level] >= current_log_level:
         print(msg)
+
 
 def create_default_config():
     default_xml = """<?xml version="1.0" encoding="UTF-8"?>
@@ -153,8 +160,11 @@ def create_default_config():
 """
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         f.write(default_xml)
-    print(f"[CONFIG] {CONFIG_FILE} created with default values. Please edit it and rerun.")
+    print(
+        f"[CONFIG] {CONFIG_FILE} created with default values. Please edit it and rerun."
+    )
     sys.exit(0)
+
 
 def load_config():
     global current_log_level
@@ -180,7 +190,8 @@ def load_config():
         tls = True
     apiKey = root.findtext("apiKey", default="")
     topics_node = root.find("topics")
-    topics = [t.text for t in topics_node.findall("topic")] if topics_node is not None else []
+    topics = [t.text for t in topics_node.findall("topic")
+              ] if topics_node is not None else []
 
     log_level_node = root.find("logLevel")
     if log_level_node is not None:
@@ -196,20 +207,26 @@ def load_config():
         "tls": tls
     }
 
+
 def prettify_xml(elem):
     from xml.dom import minidom
     rough_string = ET.tostring(elem, 'utf-8')
     reparsed = minidom.parseString(rough_string)
     return reparsed.toprettyxml(indent=" ")
 
+
 def handle_work_request(command):
     exec_path = r"C:/Program Files (x86)/TWC/i2/exec.exe"
     try:
         full_cmd = [exec_path, "-async", command]
-        subprocess.Popen(full_cmd, shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(full_cmd,
+                         shell=False,
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
         log(f"[WORK] Executed: {command}", level="DEBUG")
     except Exception as e:
         log(f"[-] Failed to execute work request: {e}", level="DEBUG")
+
 
 def on_connect(client, userdata, flags, reasonCode, properties=None):
     log(f"[+] Connected to MQTT broker with code {reasonCode}", level="LOG")
@@ -217,9 +234,15 @@ def on_connect(client, userdata, flags, reasonCode, properties=None):
         client.subscribe(topic)
         log(f"[SUB] Subscribed to topic: {topic}", level="DEBUG")
     send_cfg(client, API_SERVER, apiKey)
-    threading.Thread(target=monitor_cfg_file, args=(client, API_SERVER, apiKey), daemon=True).start()
-    threading.Thread(target=keepalive_cfg, args=(client,), daemon=True).start()
-    threading.Thread(target=hourly_resubscribe_loop, args=(client, userdata["topics"]), daemon=True).start()
+    threading.Thread(target=monitor_cfg_file,
+                     args=(client, API_SERVER, apiKey),
+                     daemon=True).start()
+    threading.Thread(target=keepalive_cfg, args=(client, ),
+                     daemon=True).start()
+    threading.Thread(target=hourly_resubscribe_loop,
+                     args=(client, userdata["topics"]),
+                     daemon=True).start()
+
 
 def on_disconnect(client, userdata, rc, ok=None, okagain=None):
     log(f"[-] Disconnected from MQTT broker with code {rc}", level="LOG")
@@ -228,24 +251,30 @@ def on_disconnect(client, userdata, rc, ok=None, okagain=None):
     if rc != 0:
         while True:
             try:
-                os.system("title Rainwater Encoder - v1.0.0 beta 24 (reconnecting...)")
+                os.system(
+                    "title Rainwater Encoder - v1.0.0 beta 24 (reconnecting...)"
+                )
                 log("[RECONNECT] Attempting to reconnect...", level="LOG")
                 client.reconnect()
 
                 if userdata and "topics" in userdata:
                     for topic in userdata["topics"]:
                         client.subscribe(topic)
-                        log(f"[RESUB] Re-subscribed to topic: {topic}", level="DEBUG")
+                        log(f"[RESUB] Re-subscribed to topic: {topic}",
+                            level="DEBUG")
 
-                os.system("title Rainwater Encoder - v1.0.0 beta 24 (connected)")
+                os.system(
+                    "title Rainwater Encoder - v1.0.0 beta 24 (connected)")
                 break
             except Exception as e:
                 log(f"[-] Reconnect failed: {e}", level="LOG")
                 time.sleep(5)
 
+
 def download_and_launch_updater(api_server, api_key):
     try:
-        os.system("title Rainwater Encoder - v1.0.0 beta 24 (downloading update...)")
+        os.system(
+            "title Rainwater Encoder - v1.0.0 beta 24 (downloading update...)")
         update_dir = os.path.join(".", "temp", "update")
         os.makedirs(update_dir, exist_ok=True)
 
@@ -255,9 +284,11 @@ def download_and_launch_updater(api_server, api_key):
         encoder_url = f"{api_server}/api/latest/encoder.exe?apiKey={api_key}"
         encoder_path = os.path.join(update_dir, "encoder_update.exe")
 
+        # Download updater
         r = requests.get(updater_url, stream=True, timeout=10)
         if r.status_code != 200:
-            log(f"[-] Failed to download updater: HTTP {r.status_code}", level="LOG")
+            log(f"[-] Failed to download updater: HTTP {r.status_code}",
+                level="LOG")
             return
 
         with open(updater_path, "wb") as f:
@@ -266,26 +297,29 @@ def download_and_launch_updater(api_server, api_key):
 
         log(f"[UPDATE] Downloaded updater to {updater_path}", level="DEBUG")
 
+        # Download encoder update
         r2 = requests.get(encoder_url, stream=True, timeout=10)
         if r2.status_code != 200:
-            log(f"[-] Failed to download encoder update: HTTP {r2.status_code}", level="LOG")
+            log(f"[-] Failed to download encoder update: HTTP {r2.status_code}",
+                level="LOG")
             return
 
         with open(encoder_path, "wb") as f:
             for chunk in r2.iter_content(1024 * 64):
                 f.write(chunk)
 
-        log(f"[UPDATE] Downloaded new encoder to {encoder_path}", level="DEBUG")
+        log(f"[UPDATE] Downloaded new encoder to {encoder_path}",
+            level="DEBUG")
 
+        # Launch updater
         current_exe = sys.executable
-        log(f"[UPDATE] Launching updater to replace: {current_exe}", level="LOG")
+        log(f"[UPDATE] Launching updater to replace: {current_exe}",
+            level="LOG")
         os.system("title Rainwater Encoder - Updating...")
 
-        subprocess.Popen([
-            updater_path,
-            "-old", current_exe,
-            "-new", encoder_path
-        ], shell=False)
+        subprocess.Popen(
+            [updater_path, "-old", current_exe, "-new", encoder_path],
+            shell=False)
 
         time.sleep(1.0)
         os._exit(0)
@@ -300,21 +334,27 @@ def delayed_exit():
 
 
 def on_message(client, userdata, msg, properties=None):
-    threading.Thread(target=handle_message, args=(client, userdata, msg), daemon=True).start()
+    threading.Thread(target=handle_message,
+                     args=(client, userdata, msg),
+                     daemon=True).start()
+
 
 def hourly_resubscribe_loop(client, topics):
     while True:
         now = datetime.now()
+        # Wait until top of next hour
         seconds_until_next_hour = 3600 - (now.minute * 60 + now.second)
         time.sleep(seconds_until_next_hour)
 
-        log("[RECONNECT] Re-subscribing to all topics at top of the hour", level="LOG")
+        log("[RECONNECT] Re-subscribing to all topics at top of the hour",
+            level="LOG")
         for topic in topics:
             try:
                 client.subscribe(topic)
                 log(f"[RESUB] Re-subscribed to topic: {topic}", level="DEBUG")
             except Exception as e:
-                log(f"[-] Failed to resubscribe to topic {topic}: {e}", level="DEBUG")
+                log(f"[-] Failed to resubscribe to topic {topic}: {e}",
+                    level="DEBUG")
 
 
 def handle_message(client, userdata, msg):
@@ -327,9 +367,11 @@ def handle_message(client, userdata, msg):
     if obj.get("payloadType") and obj.get("payloadType") == "i2StarBundle":
         try:
             obj = json.loads(payload)
-            file_name = obj.get("fileName") or obj.get("filename") or "unnamed_file"
+            file_name = obj.get("fileName") or obj.get(
+                "filename") or "unnamed_file"
 
-            filename = os.path.abspath(os.path.join("./temp/bundles", file_name))
+            filename = os.path.abspath(
+                os.path.join("./temp/bundles", file_name))
 
             b64data = obj.get("data")
 
@@ -346,7 +388,9 @@ def handle_message(client, userdata, msg):
                 f.write(image_data)
                 f.flush()
                 os.fsync(f.fileno())
-            workReq = obj.get("workRequest", "").replace("{filepath}", os.path.abspath(filename))
+            workReq = obj.get("workRequest",
+                              "").replace("{filepath}",
+                                          os.path.abspath(filename))
             handle_work_request(workReq)
             add_to_cache(filename)
 
@@ -372,7 +416,8 @@ def handle_message(client, userdata, msg):
 
                 t = struct.unpack("!12I", msg)[10]
                 t -= 2208988800
-                utc_dt = datetime.utcfromtimestamp(t).replace(tzinfo=timezone.utc)
+                utc_dt = datetime.utcfromtimestamp(t).replace(
+                    tzinfo=timezone.utc)
                 formatted_time = utc_dt.strftime("%m/%d/%Y %H:%M:%S")
                 handle_work_request(f"heartbeat(Time={formatted_time})")
             except Exception as e:
@@ -387,9 +432,11 @@ def handle_message(client, userdata, msg):
             obj = json.loads(payload)
             location = obj.get("location", "").strip()
             image_type = obj.get("imageType", "").strip()
-            file_name = obj.get("fileName") or obj.get("filename") or "unnamed_file"
+            file_name = obj.get("fileName") or obj.get(
+                "filename") or "unnamed_file"
 
-            filename = os.path.abspath(os.path.join("./temp/frames", location, image_type, file_name))
+            filename = os.path.abspath(
+                os.path.join("./temp/frames", location, image_type, file_name))
 
             b64data = obj.get("data")
 
@@ -406,7 +453,9 @@ def handle_message(client, userdata, msg):
                 f.write(image_data)
                 f.flush()
                 os.fsync(f.fileno())
-            workReq = obj.get("workRequest", "").replace("{filepath}", os.path.abspath(filename))
+            workReq = obj.get("workRequest",
+                              "").replace("{filepath}",
+                                          os.path.abspath(filename))
             handle_work_request(workReq)
             add_to_cache(filename)
             log(f"[IMG] Saved image as {filename}", level="DEBUG")
@@ -419,7 +468,9 @@ def handle_message(client, userdata, msg):
         parsed_json = json.loads(payload)
         os.makedirs("./temp", exist_ok=True)
 
-        filename = parsed_json.get("fileName") or f"message_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xml"
+        filename = parsed_json.get(
+            "fileName"
+        ) or f"message_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xml"
         xml_data = parsed_json.get("data")
 
         if not xml_data:
@@ -439,14 +490,234 @@ def handle_message(client, userdata, msg):
             f.write(pretty_xml_str)
             f.flush()
             os.fsync(f.fileno())
-        workReq = parsed_json.get("workRequest", "").replace("{filepath}", os.path.abspath(filepath))
+        workReq = parsed_json.get("workRequest",
+                                  "").replace("{filepath}",
+                                              os.path.abspath(filepath))
         handle_work_request(workReq)
-
 
         log(f"[XML] Saved beautified XML data to {filepath}", level="DEBUG")
 
     except Exception as e:
         log(f"[-] Failed to save text message: {e}", level="DEBUG")
+
+
+import socket, os, time, struct, json, math
+import logging
+from datetime import datetime
+
+# --- Multicast Setup ---
+MCAST_GRP = '224.1.1.77'
+MCAST_IF = '127.0.0.1'
+BUF_SIZE = 1396
+MULTICAST_TTL = 2
+
+conn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+conn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+conn.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_TTL, MULTICAST_TTL)
+conn.setsockopt(socket.SOL_IP, socket.IP_ADD_MEMBERSHIP,
+                socket.inet_aton(MCAST_GRP) + socket.inet_aton(MCAST_IF))
+
+
+def sendMessage(files, commands, numSgmts, Pri):
+    if Pri == 0:
+        MCAST_PORT = 7787
+    elif Pri == 1:
+        MCAST_PORT = 7788
+    else:
+        l.critical("Invalid Priority Flag. 0 = Routine, 1 = High Priority")
+        exit()
+
+    with open('./.temp/msgId.txt', "r") as f:
+        msgNum = int(f.read())
+    with open('./.temp/msgId.txt', "w") as f:
+        f.write(str(msgNum + 1))
+
+    segnmNum = 0
+
+    for filePath, commandOrig in zip(files, commands):
+        command = "<MSG><Exec workRequest=\"" + commandOrig + "\" /></MSG>"
+        print('init files, path:' + filePath + command)
+        if filePath and os.path.isfile(filePath):
+            print('files')
+            size = os.path.getsize(filePath)
+            packRounded = math.ceil(size / 1405) + 1
+            numSegments = numSgmts + 3
+
+            encode1 = bytes(command + 'I2MSG', 'UTF-8')
+            encode2 = len(command).to_bytes(4, byteorder='little')
+            commandFooter = encode1 + encode2
+
+            with open(filePath, "ab") as f:
+                f.write(commandFooter)
+            new_size = os.path.getsize(filePath)
+
+            p1 = struct.pack(">BHHHIIBBBBBBBIBIBBB", 18, 1, 0, 16, msgNum, 0,
+                             segnmNum, 0, 0, 8, numSegments, 3, 0, 0, 8,
+                             packRounded, 0, 0, 0)
+            conn.sendto(p1, (MCAST_GRP, MCAST_PORT))
+
+            with open(filePath, "rb") as f:
+                packet_count = 1
+                j = 0
+                while True:
+                    data = f.read(BUF_SIZE)
+                    if not data:
+                        break
+
+                    packetHeader = struct.pack(">BHHHIIBBB", 18, 1, 0, 1405,
+                                               msgNum, packet_count, 0, 0, 0)
+                    fec = struct.pack("<IBI", packet_count, 0, new_size)
+                    payload = data + bytes(BUF_SIZE - len(data)) if len(
+                        data) < BUF_SIZE else data
+                    conn.sendto(packetHeader + fec + payload,
+                                (MCAST_GRP, MCAST_PORT))
+                    packet_count += 1
+                    j += 1
+
+                    if j == 1000:
+                        time.sleep(2)
+                        j = 0
+
+            segnmNum += 1
+
+        else:
+            bx = bytes(command + 'I2MSG', 'utf-8')
+            packRounded = math.ceil(len(bx) / 1405) + 1
+            numSegments = 4
+
+            p1 = struct.pack(">BHHHIIBBBBBBBIBIBBB", 18, 1, 0, 16, msgNum, 0,
+                             segnmNum, 0, 0, 8, numSegments, 3, 0, 0, 8,
+                             packRounded, 0, 0, 0)
+            conn.sendto(p1, (MCAST_GRP, MCAST_PORT))
+
+            packet_count = 1
+            j = 0
+            i = 0
+            new_size = len(bx)
+
+            for offset in range(0, len(bx), BUF_SIZE):
+                chunk = bx[offset:offset + BUF_SIZE]
+                packetHeader = struct.pack(">BHHHIIBBB", 18, 1, 0, 1405,
+                                           msgNum, packet_count, 0, 0, 0)
+                fec = struct.pack("<IBI", packet_count, 0, new_size)
+                payload = chunk + bytes(BUF_SIZE - len(chunk)) if len(
+                    chunk) < BUF_SIZE else chunk
+                conn.sendto(packetHeader + fec + payload,
+                            (MCAST_GRP, MCAST_PORT))
+                packet_count += 1
+                j += 1
+                if j == 1000:
+                    time.sleep(2)
+                    j = 0
+
+            segnmNum += 1
+
+    for _ in range(3):
+        p3 = struct.pack(">BHHHIIBBBBBBBI", 18, 1, 1, 8, msgNum, 0, segnmNum,
+                         0, 0, 8, 0, 0, 0, 67108864)
+        p4 = struct.pack(">BHHHIIBBB", 18, 1, 1, 14, msgNum, 1, segnmNum, 0,
+                         0) + b"hi"
+        conn.sendto(p3, (MCAST_GRP, MCAST_PORT))
+        conn.sendto(p4, (MCAST_GRP, MCAST_PORT))
+        segnmNum += 1
+
+
+import os
+import json
+import base64
+
+def handle_message(client, userdata, msg):
+    topic = msg.topic
+    payload = msg.payload.decode(errors="ignore")
+    log(f"[MSG] Topic: {topic} | {len(payload)} bytes", level="DEBUG")
+
+    try:
+        obj = json.loads(payload)
+    except json.JSONDecodeError as e:
+        log(f"[ERROR] JSON decode failed: {e}", level="DEBUG")
+        return
+
+    command = obj.get("workRequest", "")
+    file_path = obj.get("fileName", "") or obj.get("filename", "")
+    num_segments = obj.get("segments", 0)
+    priority = 1
+
+    files = []
+    commands = []
+
+    if file_path and topic == "i2/radar":
+        location = obj.get("location", "").strip()
+        image_type = obj.get("imageType", "").strip()
+        file_name = file_path or "unnamed_file"
+        b64data = obj.get("data")
+
+        full_path = os.path.abspath(os.path.join("./temp/frames", location, image_type, file_name))
+
+        if not b64data:
+            log("[-] Missing image data in payload", level="DEBUG")
+            return
+
+        if is_in_cache(full_path):
+            log(f"[CACHE] File already processed: {full_path}", level="DEBUG")
+            return
+
+        try:
+            image_data = base64.b64decode(b64data)
+            os.makedirs(os.path.dirname(full_path), exist_ok=True)
+            with open(full_path, "wb") as f:
+                f.write(image_data)
+            add_to_cache(full_path)
+            files = [full_path]
+        except Exception as e:
+            log(f"[ERROR] Failed to save image: {e}", level="DEBUG")
+            return
+
+        if command:
+            formatted_command = command.replace("{filepath}", "{0}")
+            commands = [formatted_command]
+    elif file_path and topic == "i2/data":
+        parsed_json = json.loads(payload)
+        file_name = parsed_json.get("fileName") or f"message_{datetime.now().strftime('%Y%m%d_%H%M%S')}.i2m"
+        xml_data = parsed_json.get("data")
+		
+        if not xml_data:
+            log("[-] No XML data found in payload", level="DEBUG")
+            handle_work_request(parsed_json.get("workRequest"))
+            return
+			
+        try:
+            root_xml = ET.fromstring(xml_data)
+        except ET.ParseError as e:
+            log(f"[-] Invalid XML data: {e}", level="DEBUG")
+            return
+
+        filepath = os.path.join("./temp", file_name)
+        with open(filepath, "w", encoding="utf-8") as f:
+            pretty_xml_str = prettify_xml(root_xml)
+            f.write(pretty_xml_str)
+            #workReq = parsed_json.get("workRequest", "").replace("{filepath}", os.path.abspath(filepath))
+            #handle_work_request(workReq)
+            commands = [parsed_json.get("workRequest", "").replace("{filepath}", "{0}")]
+            files = [filepath]
+            rel_path = os.path.relpath(file_name, start=os.path.dirname(sys.executable))
+
+        log(f"[XML] Saved beautified XML data to {filepath}", level="DEBUG")
+
+        if command:
+            formatted_command = command.replace("{filepath}", "{0}")
+            commands = [formatted_command]
+    elif file_path:
+        formatted_command = command.replace("{0}", os.path.basename(file_path))
+        files = [file_path]
+        commands = [formatted_command]
+
+    else:
+        files = [""]
+        commands = [command]
+
+    log(f"[SEND] Files: {files}, Commands: {commands}, Segments: {num_segments}", level="DEBUG")
+    sendMessage(files, commands, num_segments, priority)
+
 
 def main():
     config = load_config()
@@ -457,7 +728,8 @@ def main():
     if os.path.exists(temp_dir):
         try:
             shutil.rmtree(temp_dir)
-            log(f"[CLEANUP] Removed existing {temp_dir} directory", level="DEBUG")
+            log(f"[CLEANUP] Removed existing {temp_dir} directory",
+                level="DEBUG")
         except Exception as e:
             log(f"[-] Failed to remove {temp_dir}: {e}", level="DEBUG")
 
@@ -469,7 +741,8 @@ def main():
 
     load_cache()
 
-    print(r"""                                                                      
+    print(
+        r"""                                                                      
 $$$$$$$\  $$\   $$\ $$\      $$\ $$$$$$$$\ $$$$$$$\                   
 $$  __$$\ $$$\  $$ |$$ | $\  $$ |\__$$  __|$$  __$$\                  
 $$ |  $$ |$$$$\ $$ |$$ |$$$\ $$ |   $$ |   $$ |  $$ |                 
@@ -494,7 +767,8 @@ $$$$$$$$\ $$ |  $$ |\$$$$$$$\ \$$$$$$  |\$$$$$$$ |\$$$$$$$\ $$ |
     print("Version 1.0.0 beta 24 built on 08-03-2025.")
     print("\n")
 
-    os.system("title Rainwater Encoder - v1.0.0 beta 24 (checking for updates...)")
+    os.system(
+        "title Rainwater Encoder - v1.0.0 beta 24 (checking for updates...)")
     API_SERVER = str(config["server"]) + ":" + str(config["port"])
     if config.get("tls") == True:
         API_SERVER = "https://" + API_SERVER
@@ -504,25 +778,32 @@ $$$$$$$$\ $$ |  $$ |\$$$$$$$\ \$$$$$$  |\$$$$$$$ |\$$$$$$$\ $$ |
         log("[UPDATE] Downloading new version...", level="LOG")
         download_and_launch_updater(API_SERVER, config["apiKey"])
         sys.exit(0)
-    thread = threading.Thread(target=update_check_loop, args=(API_SERVER, config["apiKey"]))
+    thread = threading.Thread(target=update_check_loop,
+                              args=(API_SERVER, config["apiKey"]))
     thread.start()
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, transport="websockets", userdata=config)
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                         transport="websockets",
+                         userdata=config)
     client.username_pw_set(config["apiKey"])
 
     if len(sys.argv) >= 3 and sys.argv[1] == "-s" and sys.argv[2] == "update":
-        log("Update complete. Thank you for using Rainwater Encoder!", level="LOG")
-        os.remove(os.path.join(os.path.dirname(sys.executable), "encoder_updater.exe"))
+        log("Update complete. Thank you for using Rainwater Encoder!",
+            level="LOG")
+        os.remove(
+            os.path.join(os.path.dirname(sys.executable),
+                         "encoder_updater.exe"))
 
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
-    client.on_message = on_message 
+    client.on_message = on_message
     apiKey = config.get("apiKey")
     if config.get("tls") == True:
         client.tls_set()
     client.connect(config["server"], config["port"])
     os.system("title Rainwater Encoder - v1.0.0 beta 24 (connected)")
     client.loop_forever()
+
 
 if __name__ == "__main__":
     main()
