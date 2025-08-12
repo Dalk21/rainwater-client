@@ -53,26 +53,54 @@ def check_for_updates(api_url, current_version, api_key):
 
     return False
 
-
-def read_cfg_file():
+isConfigLocal = True
+configs_dir = "configs"
+	
+def read_cfg_file(path):
+    """Reads a file and returns its contents, or an error message wrapped in HTML comment."""
     try:
-        with open(cfg_path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return f.read()
     except Exception as e:
         return f"<!-- Error reading file: {e} -->"
 
-
 def send_cfg(client, apiServer, key):
     global cache_timestamp
-    if not os.path.exists(cfg_path):
-        return
 
-    mod_time = os.path.getmtime(cfg_path)
-    if mod_time != cache_timestamp:
-        data = read_cfg_file()
-        payload = {"timestamp": int(time.time()), "data": data}
+    if isConfigLocal:
+        if not os.path.exists(cfg_path):
+            return
+
+        mod_time = os.path.getmtime(cfg_path)
+        if mod_time != cache_timestamp:
+            data = read_cfg_file(cfg_path)
+            payload = {
+                "timestamp": int(time.time()),
+                "data": data
+            }
+            client.publish(mqtt_topic, json.dumps(payload))
+            cache_timestamp = mod_time
+
+    else:
+        os.makedirs(configs_dir, exist_ok=True)
+        files = [f for f in Path(configs_dir).glob("*.xml") if f.is_file()]
+        if not files:
+            return
+
+        files.sort(key=lambda f: f.name)
+        files = files[:5]  # Only take first 5
+
+        combined_data = ""
+        for f in files:
+            file_data = read_cfg_file(f)
+            combined_data += f"\n<!-- {f.name} -->\n{file_data}\n"
+
+        payload = {
+            "timestamp": int(time.time()),
+            "data": combined_data.strip()
+        }
         client.publish(mqtt_topic, json.dumps(payload))
-        cache_timestamp = mod_time
+        cache_timestamp = int(time.time())
 
 
 def update_check_loop(apiServer, key):
@@ -93,11 +121,41 @@ def monitor_cfg_file(client, apiServer, key):
 
 def keepalive_cfg(client):
     while True:
-        if os.path.exists(cfg_path):
-            data = read_cfg_file()
-            payload = {"timestamp": int(time.time()), "data": data}
+        data = ""
+
+        if isConfigLocal:
+            if os.path.exists(cfg_path):
+                data = read_cfg_file(cfg_path)
+        else:
+            os.makedirs(configs_dir, exist_ok=True)
+            files = [f for f in Path(configs_dir).glob("*.xml") if f.is_file()]
+            files.sort(key=lambda f: f.name)
+            files = files[:5]
+
+            for f in files:
+                file_data = read_cfg_file(f)
+                data += f"\n<!-- {f.name} -->\n{file_data}\n"
+
+        if data.strip():
+            payload = {
+                "timestamp": int(time.time()),
+                "data": data.strip()
+            }
             client.publish(mqtt_topic, json.dumps(payload))
-        time.sleep(300)
+
+        time.sleep(300)  # wait 5 minutes
+
+def get_lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('8.8.8.8', 1))
+        ip = s.getsockname()[0]
+    except Exception:
+        ip = '127.0.0.1'
+    finally:
+        s.close()
+    return ip
+
 
 
 def load_cache():
@@ -153,8 +211,11 @@ def create_default_config():
     <topics>
         <topic>i2/radar</topic>
         <topic>i2/data</topic>
+		<topic>i2/heartbeat</topic>
     </topics>
     <tls>False</tls>
+	<enableUDP>False</enableUDP>
+	<udpAddress>224.1.1.77</udpAddress>
     <logLevel>DEBUG</logLevel>
 </mqtt>
 """
@@ -165,6 +226,8 @@ def create_default_config():
     )
     sys.exit(0)
 
+conn = None
+udpEnabled = False
 
 def load_config():
     global current_log_level
@@ -188,25 +251,81 @@ def load_config():
         tls = False
     if root.findtext("tls") == "true":
         tls = True
+		
+    isConfigLocal = bool(root.findtext("localConfig", default=True))
+    if root.findtext("localConfig") == "false":
+        isConfigLocal = False
+    if root.findtext("localConfig") == "False":
+        isConfigLocal = False
+    if root.findtext("localConfig") == "true":
+        isConfigLocal = True
     apiKey = root.findtext("apiKey", default="")
     topics_node = root.find("topics")
     topics = [t.text for t in topics_node.findall("topic")
               ] if topics_node is not None else []
-
+    udp = bool(root.findtext("enableUDP", default=True))
+    udpEnabled = bool(root.findtext("enableUDP", default=True))
+    if root.findtext("enableUDP") == "false":
+        udp = False
+        udpEnabled = False
+    if root.findtext("enableUDP") == "False":
+        udp = False
+        udpEnabled = False
+    if root.findtext("enableUDP") == "true":
+        udp = True
+        udpEnabled = True
+    udpAddr = root.findtext("udpAddress", default="224.1.1.77")
     log_level_node = root.find("logLevel")
     if log_level_node is not None:
         level = log_level_node.text.strip().upper()
         if level in LOG_LEVELS:
             current_log_level = LOG_LEVELS[level]
+    print("UDP ENABLED", udp)
+    if udp == True:
+        udpEnabled = True
+        MCAST_GRP = '224.1.1.77'
+        MCAST_IF = get_lan_ip()
+        BUF_SIZE = 1396
+        MULTICAST_TTL = 2
 
+        conn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        conn.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_TTL, MULTICAST_TTL)
+        conn.setsockopt(socket.SOL_IP, socket.IP_ADD_MEMBERSHIP,
+        socket.inet_aton(MCAST_GRP) + socket.inet_aton(MCAST_IF))
+                        #         conn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+                            #    conn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                             #   conn.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_TTL, MULTICAST_TTL)
+                              #  conn.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_IF, socket.inet_aton(MCAST_IF))  # <-- Tell OS to use this interface
+                               # conn.setsockopt(socket.SOL_IP, socket.IP_ADD_MEMBERSHIP,
+                                #                socket.inet_aton(MCAST_GRP) + socket.inet_aton(MCAST_IF)) 
     return {
         "server": server,
         "port": port,
         "apiKey": apiKey,
         "topics": topics,
-        "tls": tls
-    }
+        "tls": tls,
+		"udp": udp,
+		"udpAddr": udpAddr or None,
+        "conn": conn or None,
+        "MCAST_GRP": MCAST_GRP or None,
+        "MCAST_IF": get_lan_ip() or None
+	}
 
+config = load_config()
+MCAST_IF = config.get("MCAST_IF")
+MCAST_GRP = config.get("MCAST_GRP")
+BUF_SIZE = 1396
+MULTICAST_TTL = 2
+
+if config.get("udp") == True:
+     conn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+     conn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+     conn.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_TTL, MULTICAST_TTL)
+     conn.setsockopt(socket.SOL_IP, socket.IP_ADD_MEMBERSHIP,
+     socket.inet_aton(MCAST_GRP) + socket.inet_aton(MCAST_IF))
+
+print(MCAST_IF, MCAST_GRP)
 
 def prettify_xml(elem):
     from xml.dom import minidom
@@ -311,7 +430,6 @@ def download_and_launch_updater(api_server, api_key):
         log(f"[UPDATE] Downloaded new encoder to {encoder_path}",
             level="DEBUG")
 
-        # Launch updater
         current_exe = sys.executable
         log(f"[UPDATE] Launching updater to replace: {current_exe}",
             level="LOG")
@@ -332,17 +450,17 @@ def delayed_exit():
     time.sleep(1.0)
     os._exit(0)
 
-
 def on_message(client, userdata, msg, properties=None):
-    threading.Thread(target=handle_message,
-                     args=(client, userdata, msg),
-                     daemon=True).start()
+	if config.get("udp") == True:
+	     #print("los udp enabaldo")
+	     threading.Thread(target=handle_message_udp, args=(client, userdata, msg), daemon=True).start()
+	else:
+	     threading.Thread(target=handle_message_non_udp, args=(client, userdata, msg), daemon=True).start()
 
 
 def hourly_resubscribe_loop(client, topics):
     while True:
         now = datetime.now()
-        # Wait until top of next hour
         seconds_until_next_hour = 3600 - (now.minute * 60 + now.second)
         time.sleep(seconds_until_next_hour)
 
@@ -356,8 +474,215 @@ def hourly_resubscribe_loop(client, topics):
                 log(f"[-] Failed to resubscribe to topic {topic}: {e}",
                     level="DEBUG")
 
+import socket, os, time, struct, json, math
+import logging
+from datetime import datetime
 
-def handle_message(client, userdata, msg):
+def sendMessage(files, commands, numSgmts, Pri):
+    if Pri == 0:
+        MCAST_PORT = 7787
+    elif Pri == 1:
+        MCAST_PORT = 7788
+    else:
+        exit()
+
+    utc_now = datetime.now(timezone.utc)
+    msgNum = int(utc_now.timestamp())
+
+    segnmNum = 0
+
+    for filePath, commandOrig in zip(files, commands):
+        command = "<MSG><Exec workRequest=\"" + commandOrig + "\" /></MSG>"
+        print('init files, path:' + filePath + command)
+        if filePath and os.path.isfile(filePath):
+            print('files')
+            size = os.path.getsize(filePath)
+            packRounded = math.ceil(size / 1405) + 1
+            numSegments = numSgmts + 3
+
+            encode1 = bytes(command + 'I2MSG', 'UTF-8')
+            encode2 = len(command).to_bytes(4, byteorder='little')
+            commandFooter = encode1 + encode2
+
+            with open(filePath, "ab") as f:
+                f.write(commandFooter)
+            new_size = os.path.getsize(filePath)
+
+            p1 = struct.pack(">BHHHIIBBBBBBBIBIBBB", 18, 1, 0, 16, msgNum, 0,
+                             segnmNum, 0, 0, 8, numSegments, 3, 0, 0, 8,
+                             packRounded, 0, 0, 0)
+            conn.sendto(p1, (MCAST_GRP, MCAST_PORT))
+
+            with open(filePath, "rb") as f:
+                packet_count = 1
+                j = 0
+                while True:
+                    data = f.read(BUF_SIZE)
+                    if not data:
+                        break
+
+                    packetHeader = struct.pack(">BHHHIIBBB", 18, 1, 0, 1405,
+                                               msgNum, packet_count, 0, 0, 0)
+                    fec = struct.pack("<IBI", packet_count, 0, new_size)
+                    payload = data + bytes(BUF_SIZE - len(data)) if len(
+                        data) < BUF_SIZE else data
+                    conn.sendto(packetHeader + fec + payload,
+                                (MCAST_GRP, MCAST_PORT))
+                    packet_count += 1
+                    j += 1
+
+                    if j == 1000:
+                        time.sleep(2)
+                        j = 0
+
+            segnmNum += 1
+
+        else:
+            bx = bytes(command + 'I2MSG', 'utf-8')
+            packRounded = math.ceil(len(bx) / 1405) + 1
+            numSegments = 4
+
+            p1 = struct.pack(">BHHHIIBBBBBBBIBIBBB", 18, 1, 0, 16, msgNum, 0,
+                             segnmNum, 0, 0, 8, numSegments, 3, 0, 0, 8,
+                             packRounded, 0, 0, 0)
+            conn.sendto(p1, (MCAST_GRP, MCAST_PORT))
+
+            packet_count = 1
+            j = 0
+            i = 0
+            new_size = len(bx)
+
+            for offset in range(0, len(bx), BUF_SIZE):
+                chunk = bx[offset:offset + BUF_SIZE]
+                packetHeader = struct.pack(">BHHHIIBBB", 18, 1, 0, 1405,
+                                           msgNum, packet_count, 0, 0, 0)
+                fec = struct.pack("<IBI", packet_count, 0, new_size)
+                payload = chunk + bytes(BUF_SIZE - len(chunk)) if len(
+                    chunk) < BUF_SIZE else chunk
+                conn.sendto(packetHeader + fec + payload,
+                            (MCAST_GRP, MCAST_PORT))
+                packet_count += 1
+                j += 1
+                if j == 1000:
+                    time.sleep(2)
+                    j = 0
+
+            segnmNum += 1
+
+    for _ in range(3):
+        p3 = struct.pack(">BHHHIIBBBBBBBI", 18, 1, 1, 8, msgNum, 0, segnmNum,
+                         0, 0, 8, 0, 0, 0, 67108864)
+        p4 = struct.pack(">BHHHIIBBB", 18, 1, 1, 14, msgNum, 1, segnmNum, 0,
+                         0) + b"hi"
+        conn.sendto(p3, (MCAST_GRP, MCAST_PORT))
+        conn.sendto(p4, (MCAST_GRP, MCAST_PORT))
+        segnmNum += 1
+
+
+import os
+import json
+import base64
+
+def handle_message_udp(client, userdata, msg):
+    topic = msg.topic
+    payload = msg.payload.decode(errors="ignore")
+    log(f"[MSG] Topic: {topic} | {len(payload)} bytes", level="DEBUG")
+
+    try:
+        obj = json.loads(payload)
+    except json.JSONDecodeError as e:
+        log(f"[ERROR] JSON decode failed: {e}", level="DEBUG")
+        return
+
+    command = obj.get("workRequest", "")
+    file_path = obj.get("fileName", "") or obj.get("filename", "")
+    num_segments = obj.get("segments", 0)
+    priority = 1
+
+    files = []
+    commands = []
+
+    if file_path and topic == "i2/radar":
+        location = obj.get("location", "").strip()
+        image_type = obj.get("imageType", "").strip()
+        file_name = file_path or "unnamed_file"
+        b64data = obj.get("data")
+
+        full_path = os.path.abspath(os.path.join("./temp/frames", location, image_type, file_name))
+
+        if not b64data:
+            log("[-] Missing image data in payload", level="DEBUG")
+            return
+
+        if is_in_cache(full_path):
+            log(f"[CACHE] File already processed: {full_path}", level="DEBUG")
+            return
+
+        try:
+            image_data = base64.b64decode(b64data)
+            os.makedirs(os.path.dirname(full_path), exist_ok=True)
+            with open(full_path, "wb") as f:
+                f.write(image_data)
+            add_to_cache(full_path)
+            files = [full_path]
+        except Exception as e:
+            log(f"[ERROR] Failed to save image: {e}", level="DEBUG")
+            return
+
+        if command:
+            formatted_command = command.replace("{filepath}", "{0}")
+            commands = [formatted_command]
+    elif file_path and topic == "i2/data":
+        print("i2/data sub msg")
+        parsed_json = json.loads(payload)
+        file_name = parsed_json.get("fileName") or f"message_{datetime.now().strftime('%Y%m%d_%H%M%S')}.i2m"
+        xml_data = parsed_json.get("data")
+		
+        if not xml_data:
+            log("[-] No XML data found in payload", level="DEBUG")
+            handle_work_request(parsed_json.get("workRequest"))
+            return
+			
+        try:
+            root_xml = ET.fromstring(xml_data)
+        except ET.ParseError as e:
+            log(f"[-] Invalid XML data: {e}", level="DEBUG")
+            return
+
+        filepath = os.path.join("./temp", file_name)
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
+        with open(filepath, "w", encoding="utf-8") as f:
+            pretty_xml_str = prettify_xml(root_xml)
+            f.write(pretty_xml_str)
+            #workReq = parsed_json.get("workRequest", "").replace("{filepath}", os.path.abspath(filepath))
+            #handle_work_request(workReq)
+            commands = [parsed_json.get("workRequest", "").replace("{filepath}", "{0}")]
+            files = [filepath]
+            #rel_path = os.path.relpath(file_name, start=os.path.dirname(sys.executable))
+
+        log(f"[XML] Saved beautified XML data to {filepath}", level="DEBUG")
+
+        if command:
+            formatted_command = command.replace("{filepath}", "{0}")
+            commands = [formatted_command]
+    elif file_path:
+        formatted_command = command.replace("{0}", os.path.basename(file_path))
+        files = [file_path]
+        commands = [formatted_command]
+
+    else:
+        files = [""]
+        commands = [command]
+    if files == ['']:
+	    os.makedirs(os.path.join("./temp/"), exist_ok=True)
+	    with open(os.path.join("./temp/temp.i2m"), "w", encoding="utf-8") as f:
+		    f.write("This is a test")
+	    files = [os.path.join("./temp/temp.i2m")]
+    log(f"[SEND] Files: {files}, Commands: {commands}, Segments: {num_segments}", level="DEBUG")
+    sendMessage(files, commands, num_segments, priority)
+
+
+def handle_message_non_udp(client, userdata, msg):
     topic = msg.topic
     payload = msg.payload.decode(errors="ignore")
     log(f"[MSG] Topic: {topic} | {len(payload)} bytes", level="DEBUG")
@@ -399,7 +724,6 @@ def handle_message(client, userdata, msg):
         except Exception as e:
             log(f"[-] Failed to parse bundle message: {e}", level="DEBUG")
             return
-        print("goon")
 
     if topic == "i2/heartbeat":
         try:
@@ -500,228 +824,7 @@ def handle_message(client, userdata, msg):
     except Exception as e:
         log(f"[-] Failed to save text message: {e}", level="DEBUG")
 
-
-import socket, os, time, struct, json, math
-import logging
-from datetime import datetime
-
-# --- Multicast Setup ---
-MCAST_GRP = '224.1.1.77'
-MCAST_IF = '127.0.0.1'
-BUF_SIZE = 1396
-MULTICAST_TTL = 2
-
-conn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-conn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-conn.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_TTL, MULTICAST_TTL)
-conn.setsockopt(socket.SOL_IP, socket.IP_ADD_MEMBERSHIP,
-                socket.inet_aton(MCAST_GRP) + socket.inet_aton(MCAST_IF))
-
-
-def sendMessage(files, commands, numSgmts, Pri):
-    if Pri == 0:
-        MCAST_PORT = 7787
-    elif Pri == 1:
-        MCAST_PORT = 7788
-    else:
-        l.critical("Invalid Priority Flag. 0 = Routine, 1 = High Priority")
-        exit()
-
-    with open('./.temp/msgId.txt', "r") as f:
-        msgNum = int(f.read())
-    with open('./.temp/msgId.txt', "w") as f:
-        f.write(str(msgNum + 1))
-
-    segnmNum = 0
-
-    for filePath, commandOrig in zip(files, commands):
-        command = "<MSG><Exec workRequest=\"" + commandOrig + "\" /></MSG>"
-        print('init files, path:' + filePath + command)
-        if filePath and os.path.isfile(filePath):
-            print('files')
-            size = os.path.getsize(filePath)
-            packRounded = math.ceil(size / 1405) + 1
-            numSegments = numSgmts + 3
-
-            encode1 = bytes(command + 'I2MSG', 'UTF-8')
-            encode2 = len(command).to_bytes(4, byteorder='little')
-            commandFooter = encode1 + encode2
-
-            with open(filePath, "ab") as f:
-                f.write(commandFooter)
-            new_size = os.path.getsize(filePath)
-
-            p1 = struct.pack(">BHHHIIBBBBBBBIBIBBB", 18, 1, 0, 16, msgNum, 0,
-                             segnmNum, 0, 0, 8, numSegments, 3, 0, 0, 8,
-                             packRounded, 0, 0, 0)
-            conn.sendto(p1, (MCAST_GRP, MCAST_PORT))
-
-            with open(filePath, "rb") as f:
-                packet_count = 1
-                j = 0
-                while True:
-                    data = f.read(BUF_SIZE)
-                    if not data:
-                        break
-
-                    packetHeader = struct.pack(">BHHHIIBBB", 18, 1, 0, 1405,
-                                               msgNum, packet_count, 0, 0, 0)
-                    fec = struct.pack("<IBI", packet_count, 0, new_size)
-                    payload = data + bytes(BUF_SIZE - len(data)) if len(
-                        data) < BUF_SIZE else data
-                    conn.sendto(packetHeader + fec + payload,
-                                (MCAST_GRP, MCAST_PORT))
-                    packet_count += 1
-                    j += 1
-
-                    if j == 1000:
-                        time.sleep(2)
-                        j = 0
-
-            segnmNum += 1
-
-        else:
-            bx = bytes(command + 'I2MSG', 'utf-8')
-            packRounded = math.ceil(len(bx) / 1405) + 1
-            numSegments = 4
-
-            p1 = struct.pack(">BHHHIIBBBBBBBIBIBBB", 18, 1, 0, 16, msgNum, 0,
-                             segnmNum, 0, 0, 8, numSegments, 3, 0, 0, 8,
-                             packRounded, 0, 0, 0)
-            conn.sendto(p1, (MCAST_GRP, MCAST_PORT))
-
-            packet_count = 1
-            j = 0
-            i = 0
-            new_size = len(bx)
-
-            for offset in range(0, len(bx), BUF_SIZE):
-                chunk = bx[offset:offset + BUF_SIZE]
-                packetHeader = struct.pack(">BHHHIIBBB", 18, 1, 0, 1405,
-                                           msgNum, packet_count, 0, 0, 0)
-                fec = struct.pack("<IBI", packet_count, 0, new_size)
-                payload = chunk + bytes(BUF_SIZE - len(chunk)) if len(
-                    chunk) < BUF_SIZE else chunk
-                conn.sendto(packetHeader + fec + payload,
-                            (MCAST_GRP, MCAST_PORT))
-                packet_count += 1
-                j += 1
-                if j == 1000:
-                    time.sleep(2)
-                    j = 0
-
-            segnmNum += 1
-
-    for _ in range(3):
-        p3 = struct.pack(">BHHHIIBBBBBBBI", 18, 1, 1, 8, msgNum, 0, segnmNum,
-                         0, 0, 8, 0, 0, 0, 67108864)
-        p4 = struct.pack(">BHHHIIBBB", 18, 1, 1, 14, msgNum, 1, segnmNum, 0,
-                         0) + b"hi"
-        conn.sendto(p3, (MCAST_GRP, MCAST_PORT))
-        conn.sendto(p4, (MCAST_GRP, MCAST_PORT))
-        segnmNum += 1
-
-
-import os
-import json
-import base64
-
-def handle_message(client, userdata, msg):
-    topic = msg.topic
-    payload = msg.payload.decode(errors="ignore")
-    log(f"[MSG] Topic: {topic} | {len(payload)} bytes", level="DEBUG")
-
-    try:
-        obj = json.loads(payload)
-    except json.JSONDecodeError as e:
-        log(f"[ERROR] JSON decode failed: {e}", level="DEBUG")
-        return
-
-    command = obj.get("workRequest", "")
-    file_path = obj.get("fileName", "") or obj.get("filename", "")
-    num_segments = obj.get("segments", 0)
-    priority = 1
-
-    files = []
-    commands = []
-
-    if file_path and topic == "i2/radar":
-        location = obj.get("location", "").strip()
-        image_type = obj.get("imageType", "").strip()
-        file_name = file_path or "unnamed_file"
-        b64data = obj.get("data")
-
-        full_path = os.path.abspath(os.path.join("./temp/frames", location, image_type, file_name))
-
-        if not b64data:
-            log("[-] Missing image data in payload", level="DEBUG")
-            return
-
-        if is_in_cache(full_path):
-            log(f"[CACHE] File already processed: {full_path}", level="DEBUG")
-            return
-
-        try:
-            image_data = base64.b64decode(b64data)
-            os.makedirs(os.path.dirname(full_path), exist_ok=True)
-            with open(full_path, "wb") as f:
-                f.write(image_data)
-            add_to_cache(full_path)
-            files = [full_path]
-        except Exception as e:
-            log(f"[ERROR] Failed to save image: {e}", level="DEBUG")
-            return
-
-        if command:
-            formatted_command = command.replace("{filepath}", "{0}")
-            commands = [formatted_command]
-    elif file_path and topic == "i2/data":
-        parsed_json = json.loads(payload)
-        file_name = parsed_json.get("fileName") or f"message_{datetime.now().strftime('%Y%m%d_%H%M%S')}.i2m"
-        xml_data = parsed_json.get("data")
-		
-        if not xml_data:
-            log("[-] No XML data found in payload", level="DEBUG")
-            handle_work_request(parsed_json.get("workRequest"))
-            return
-			
-        try:
-            root_xml = ET.fromstring(xml_data)
-        except ET.ParseError as e:
-            log(f"[-] Invalid XML data: {e}", level="DEBUG")
-            return
-
-        filepath = os.path.join("./temp", file_name)
-        with open(filepath, "w", encoding="utf-8") as f:
-            pretty_xml_str = prettify_xml(root_xml)
-            f.write(pretty_xml_str)
-            #workReq = parsed_json.get("workRequest", "").replace("{filepath}", os.path.abspath(filepath))
-            #handle_work_request(workReq)
-            commands = [parsed_json.get("workRequest", "").replace("{filepath}", "{0}")]
-            files = [filepath]
-            rel_path = os.path.relpath(file_name, start=os.path.dirname(sys.executable))
-
-        log(f"[XML] Saved beautified XML data to {filepath}", level="DEBUG")
-
-        if command:
-            formatted_command = command.replace("{filepath}", "{0}")
-            commands = [formatted_command]
-    elif file_path:
-        formatted_command = command.replace("{0}", os.path.basename(file_path))
-        files = [file_path]
-        commands = [formatted_command]
-
-    else:
-        files = [""]
-        commands = [command]
-
-    log(f"[SEND] Files: {files}, Commands: {commands}, Segments: {num_segments}", level="DEBUG")
-    sendMessage(files, commands, num_segments, priority)
-
-
 def main():
-    config = load_config()
-
     temp_dir = "./temp"
     frames_dir = os.path.join(temp_dir, "frames")
 
