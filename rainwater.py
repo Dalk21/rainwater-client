@@ -19,7 +19,7 @@ import ctypes
 global API_SERVER, apiKey
 API_SERVER = ""
 apiKey = ""
-APP_VERSION = "1.0.0 beta 24"
+APP_VERSION = "1.0.0 beta 25"
 CONFIG_FILE = "config.xml"
 IMAGE_TOPIC = "i2/radar"
 BUNDLE_TOPIC = "i2/bundle"
@@ -223,12 +223,12 @@ def on_connect(client, userdata, flags, reasonCode, properties=None):
 
 def on_disconnect(client, userdata, rc, ok=None, okagain=None):
     log(f"[-] Disconnected from MQTT broker with code {rc}", level="LOG")
-    os.system("title Rainwater Encoder - v1.0.0 beta 24 (disconnected)")
+    os.system("title Rainwater Encoder - v1.0.0 beta 25 (disconnected)")
 
     if rc != 0:
         while True:
             try:
-                os.system("title Rainwater Encoder - v1.0.0 beta 24 (reconnecting...)")
+                os.system("title Rainwater Encoder - v1.0.0 beta 25 (reconnecting...)")
                 log("[RECONNECT] Attempting to reconnect...", level="LOG")
                 client.reconnect()
 
@@ -237,7 +237,7 @@ def on_disconnect(client, userdata, rc, ok=None, okagain=None):
                         client.subscribe(topic)
                         log(f"[RESUB] Re-subscribed to topic: {topic}", level="DEBUG")
 
-                os.system("title Rainwater Encoder - v1.0.0 beta 24 (connected)")
+                os.system("title Rainwater Encoder - v1.0.0 beta 25 (connected)")
                 break
             except Exception as e:
                 log(f"[-] Reconnect failed: {e}", level="LOG")
@@ -245,7 +245,7 @@ def on_disconnect(client, userdata, rc, ok=None, okagain=None):
 
 def download_and_launch_updater(api_server, api_key):
     try:
-        os.system("title Rainwater Encoder - v1.0.0 beta 24 (downloading update...)")
+        os.system("title Rainwater Encoder - v1.0.0 beta 25 (downloading update...)")
         update_dir = os.path.join(".", "temp", "update")
         os.makedirs(update_dir, exist_ok=True)
 
@@ -427,23 +427,23 @@ def handle_message(client, userdata, msg):
             handle_work_request(parsed_json.get("workRequest"))
             return
 
-        try:
-            root_xml = ET.fromstring(xml_data)
-        except ET.ParseError as e:
-            log(f"[-] Invalid XML data: {e}", level="DEBUG")
-            return
+       # try:
+            #root_xml = ET.fromstring(xml_data)
+       # except ET.ParseError as e:
+            #log(f"[-] Invalid XML data: {e}", level="DEBUG")
+            #return
 
         filepath = os.path.join("./temp", filename)
-        pretty_xml_str = prettify_xml(root_xml)
+        #pretty_xml_str = prettify_xml(root_xml)
         with open(filepath, "w", encoding="utf-8") as f:
-            f.write(pretty_xml_str)
+            f.write(xml_data)
             f.flush()
             os.fsync(f.fileno())
         workReq = parsed_json.get("workRequest", "").replace("{filepath}", os.path.abspath(filepath))
         handle_work_request(workReq)
 
 
-        log(f"[XML] Saved beautified XML data to {filepath}", level="DEBUG")
+        log(f"[XML] Saved data to {filepath}", level="DEBUG")
 
     except Exception as e:
         log(f"[-] Failed to save text message: {e}", level="DEBUG")
@@ -491,10 +491,10 @@ $$$$$$$$\ $$ |  $$ |\$$$$$$$\ \$$$$$$  |\$$$$$$$ |\$$$$$$$\ $$ |
                                                                       """)
     print("Rainwater I2 Data Encoder")
     print("Made by Dalked with love. Thank you for using!")
-    print("Version 1.0.0 beta 24 built on 08-03-2025.")
+    print("Version 1.0.0 beta 25 built on 09-20-2025.")
     print("\n")
 
-    os.system("title Rainwater Encoder - v1.0.0 beta 24 (checking for updates...)")
+    os.system("title Rainwater Encoder - v1.0.0 beta 25 (checking for updates...)")
     API_SERVER = str(config["server"]) + ":" + str(config["port"])
     if config.get("tls") == True:
         API_SERVER = "https://" + API_SERVER
@@ -521,7 +521,7 @@ $$$$$$$$\ $$ |  $$ |\$$$$$$$\ \$$$$$$  |\$$$$$$$ |\$$$$$$$\ $$ |
     if config.get("tls") == True:
         client.tls_set()
     client.connect(config["server"], config["port"])
-    os.system("title Rainwater Encoder - v1.0.0 beta 24 (connected)")
+    os.system("title Rainwater Encoder - v1.0.0 beta 25 (connected)")
     client.loop_forever()
 
 if __name__ == "__main__":
