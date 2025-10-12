@@ -23,12 +23,12 @@ def safe_exit():
 
 def main():
     parser = argparse.ArgumentParser(description="Rainwater Encoder Updater")
-    parser.add_argument("-p", "--path", required=True, help="Path to the encoder executable")
+    parser.add_argument("-old", "--old", required=True, help="Path to the encoder executable")
+    parser.add_argument("-new", "--new", required=True, help="Path to the new encoder executable")
     args = parser.parse_args()
 
-    original_path = args.path
-    update_dir = os.path.dirname(sys.executable)
-    downloaded = os.path.join(update_dir, "update.exe")
+    original_path = args.old
+    downloaded = args.new
 
     title("Rainwater Encoder - updating...")
     time.sleep(5)
@@ -51,7 +51,7 @@ def main():
         title("Rainwater Encoder - launching updated version...")
 
         try:
-            subprocess.Popen([original_path, "-s", "update"], shell=True)
+            subprocess.Popen([original_path, "-s", "update", sys.executable], shell=True)
         except Exception:
             subprocess.Popen([original_path], shell=True)
 
